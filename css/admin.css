@@ -39,9 +39,9 @@
 .admin-grid-table { width: 100%; min-width: 1000px; border-collapse: collapse; }
 .admin-grid-table th, .admin-grid-table td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
 .admin-grid-table thead th { position: sticky; top: 0; z-index: 1; height: 39px; background: var(--surface-raised); color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
-.admin-grid-table tbody th { width: 72px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+.admin-grid-table tbody th { min-width: 120px; max-width: 220px; font-size: 11px; font-weight: 650; overflow-wrap: anywhere; }
 .admin-grid-score { min-width: 98px; display: flex; flex-direction: column; gap: 3px; }
-.admin-grid-score .admin-score-select { width: 90px; min-width: 0; height: 32px; }
+.admin-grid-score .admin-score-input { width: 105px; min-width: 0; height: 32px; padding: 0 7px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-raised); color: var(--ink); }
 .admin-points { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .admin-row-actions { min-width: 188px; display: flex; flex-wrap: wrap; gap: 6px; }
 .admin-exclusion { min-width: 190px; display: flex; align-items: center; gap: 5px; }

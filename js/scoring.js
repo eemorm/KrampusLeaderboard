@@ -1,9 +1,8 @@
-import {POINTS} from "./config.js";
 export function competitionPoints(raw) {
   if (raw === null || raw === undefined || raw === "") return null;
   const value = Number(raw);
-  if (!Number.isInteger(value) || !Object.hasOwn(POINTS, value)) throw new RangeError("Essay score must be an integer from 0 through 5.");
-  return POINTS[value];
+  if (!Number.isSafeInteger(value) || value < 0 || String(raw).trim() === "") throw new RangeError("Enter a nonnegative whole number of points.");
+  return value;
 }
 export function formatScore(value) {
   return new Intl.NumberFormat("en-US", {maximumFractionDigits: 2}).format(Number(value) || 0);

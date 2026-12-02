@@ -38,7 +38,9 @@ jobs:
           cp -R css js _site/
           mkdir -p _site/data
           cp data/teams.json _site/data/teams.json
+          cp data/essays.json _site/data/essays.json
           test -s _site/data/teams.json
+          test -s _site/data/essays.json
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -2,14 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {competitionPoints,summarizeTeam,rankTeams} from "../js/scoring.js";
 import {SUPABASE_URL,API_FUNCTION_URL} from "../js/config.js";
+import {essayName} from "../js/essay-config.js";
 
-test("converts every allowed raw essay score using the competition table",()=>{
-  assert.deepEqual([0,1,2,3,4,5].map(competitionPoints),[0,0,9,13,15,18]);
+test("accepts direct point values for different team members",()=>{
+  assert.deepEqual([0,45,51,10000].map(competitionPoints),[0,45,51,10000]);
   assert.equal(competitionPoints(""),null);
 });
 
-test("rejects score 6 and non-integer or malformed values",()=>{
-  for(const invalid of [6,-1,1.5,"five",NaN])assert.throws(()=>competitionPoints(invalid),RangeError);
+test("rejects negative, fractional, malformed, and unsafe point values",()=>{
+  for(const invalid of [-1,1.5,"five",NaN,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>competitionPoints(invalid),RangeError);
+});
+
+test("uses configured essay names and defaults for newly added essays",()=>{
+  assert.equal(essayName(["Timed Argument", "Rhetorical Analysis"],1),"Timed Argument");
+  assert.equal(essayName(["Timed Argument"],2),"Essay 2");
 });
 
 test("calculates member/team totals and submission progress without extra points in member totals",()=>{

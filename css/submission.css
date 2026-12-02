@@ -27,7 +27,7 @@
 .team-essay-table th:first-child, .team-essay-table td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .team-essay-table thead th:first-child { background: var(--surface-raised); }
 .team-essay-table th, .team-essay-table td { vertical-align: middle; }
-.team-essay-table tbody th { min-width: 74px; font-size: 11px; font-weight: 650; text-align: left; white-space: nowrap; }
+.team-essay-table tbody th { min-width: 120px; max-width: 220px; font-size: 11px; font-weight: 650; text-align: left; overflow-wrap: anywhere; }
 .grid-score-cell { min-width: 105px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .grid-score-cell .points-output { font-size: 10px; }
 .team-essay-table .status-pill { max-width: 155px; white-space: normal; }
@@ -35,8 +35,9 @@
 .essay-table th { height: 34px; padding: 0 13px; background: var(--surface-raised); color: var(--muted); font-size: 9px; font-weight: 650; letter-spacing: .06em; text-align: left; text-transform: uppercase; }
 .essay-table td { height: 46px; padding: 5px 13px; border-top: 1px solid var(--line); font-size: 11px; }
 .essay-number { font-weight: 650; }
-.essay-table select { min-width: 82px; height: 32px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-raised); color: var(--ink); }
-.team-essay-card .team-essay-table select { color-scheme: dark; background-color: var(--surface-raised); color: var(--ink); }
+.essay-table select, .essay-table .raw-score { min-width: 82px; height: 32px; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-raised); color: var(--ink); }
+.team-essay-card .team-essay-table select, .team-essay-card .team-essay-table .raw-score { color-scheme: dark; background-color: var(--surface-raised); color: var(--ink); }
+.essay-table .raw-score { width: 105px; box-sizing: border-box; }
 .points-output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .status-pill { display: inline-flex; padding: 4px 7px; border-radius: 3px; background: var(--surface-raised); color: var(--muted); font-size: 9px; font-weight: 650; white-space: nowrap; }
 .status-pill.locked { background: var(--soft-green); color: var(--green); }

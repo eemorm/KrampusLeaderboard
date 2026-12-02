@@ -17,10 +17,8 @@ create table if not exists public.essays (
   id uuid primary key default gen_random_uuid(),
   member_id uuid not null references public.members(id) on delete cascade,
   essay_number smallint not null check (essay_number >= 1),
-  raw_score smallint check (raw_score between 0 and 5),
-  competition_points smallint generated always as (
-    (case raw_score when 0 then 0 when 1 then 0 when 2 then 9 when 3 then 13 when 4 then 15 when 5 then 18 else null end)::smallint
-  ) stored,
+  raw_score bigint check (raw_score >= 0),
+  competition_points bigint generated always as (raw_score) stored,
   is_locked boolean not null default false,
   submitted_at timestamptz,
   updated_at timestamptz not null default now(),
@@ -28,6 +26,26 @@ create table if not exists public.essays (
   check ((not is_locked) or (raw_score is not null and submitted_at is not null))
 );
 -- Also upgrades projects that already ran an earlier version of this schema.
+-- Preserve each existing entry's displayed points when removing the old 0–5 conversion.
+drop view if exists public.public_leaderboard;
+do $$
+begin
+  if exists (
+    select 1 from pg_attribute a
+    join pg_class c on c.oid=a.attrelid
+    join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='public' and c.relname='essays' and a.attname='competition_points'
+      and a.atttypid='smallint'::regtype
+  ) then
+    alter table public.essays drop constraint if exists essays_raw_score_check;
+    update public.essays set raw_score=competition_points where raw_score is not null;
+    alter table public.essays drop column competition_points;
+    alter table public.essays alter column raw_score type bigint;
+    alter table public.essays add column competition_points bigint generated always as (raw_score) stored;
+  end if;
+end $$;
+alter table public.essays drop constraint if exists essays_raw_score_check;
+alter table public.essays add constraint essays_raw_score_check check (raw_score >= 0);
 alter table public.essays drop constraint if exists essays_essay_number_check;
 alter table public.essays add constraint essays_essay_number_check check (essay_number >= 1);
 alter table public.essays add column if not exists is_dropped boolean not null default false;
@@ -137,13 +155,14 @@ begin
   return result;
 end $$;
 
-create or replace function public.submit_essay(p_essay_id uuid,p_raw_score integer) returns void
+drop function if exists public.submit_essay(uuid,integer);
+create or replace function public.submit_essay(p_essay_id uuid,p_raw_score bigint) returns void
 language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_team uuid; v_owner uuid;
 begin
   v_team:=public.current_team_id();
   if v_team is null or public.is_competition_admin() then raise exception 'Team session required'; end if;
-  if p_raw_score is null or p_raw_score not between 0 and 5 then raise exception 'Raw score must be 0 through 5'; end if;
+  if p_raw_score is null or p_raw_score < 0 then raise exception 'Points must be nonnegative'; end if;
   select m.team_id into v_owner from public.essays e join public.members m on m.id=e.member_id where e.id=p_essay_id for update of e;
   if v_owner is null or v_owner<>v_team then raise exception 'Essay is not part of this team'; end if;
   update public.essays set raw_score=p_raw_score,is_locked=true,submitted_at=now(),updated_at=now()
@@ -152,9 +171,10 @@ begin
 end $$;
 
 -- Team submissions are atomic per essay number: all member scores lock together.
-create or replace function public.submit_team_essay(p_essay_number integer,p_raw_scores integer[]) returns void
+drop function if exists public.submit_team_essay(integer,integer[]);
+create or replace function public.submit_team_essay(p_essay_number integer,p_raw_scores bigint[]) returns void
 language plpgsql security definer set search_path=public,pg_temp as $$
-declare v_team uuid; v_member_count integer; v_updated integer:=0; item record; v_score integer;
+declare v_team uuid; v_member_count integer; v_updated integer:=0; item record; v_score bigint;
 begin
   v_team:=public.current_team_id();
   if v_team is null or public.is_competition_admin() then raise exception 'Team session required'; end if;
@@ -169,7 +189,7 @@ begin
     order by m.member_number for update of e
   loop
     v_score:=p_raw_scores[item.member_number];
-    if v_score is null or v_score not between 0 and 5 then raise exception 'Every member score must be 0 through 5'; end if;
+    if v_score is null or v_score < 0 then raise exception 'Every member score must be nonnegative'; end if;
     if item.is_locked then
       if item.raw_score is distinct from v_score then raise exception 'A locked member score cannot be changed'; end if;
     else
@@ -304,9 +324,10 @@ begin
   perform public.admin_set_team_essay_lock(v_team,v_essay_number,p_locked);
 end $$;
 
-create or replace function public.admin_set_team_essay_scores(p_team_id uuid,p_essay_number integer,p_raw_scores integer[]) returns void
+drop function if exists public.admin_set_team_essay_scores(uuid,integer,integer[]);
+create or replace function public.admin_set_team_essay_scores(p_team_id uuid,p_essay_number integer,p_raw_scores bigint[]) returns void
 language plpgsql security definer set search_path=public,pg_temp as $$
-declare v_member_count integer; item record; v_score integer; old_row jsonb; new_row jsonb; v_changes integer:=0; v_cleared boolean:=false;
+declare v_member_count integer; item record; v_score bigint; old_row jsonb; new_row jsonb; v_changes integer:=0; v_cleared boolean:=false;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
   if p_essay_number is null or p_essay_number < 1 then raise exception 'Essay number must be positive'; end if;
@@ -321,10 +342,10 @@ begin
     order by m.member_number for update of e
   loop
     v_score:=p_raw_scores[item.member_number];
-    if v_score is not null and v_score not between 0 and 5 then raise exception 'Every selected score must be 0 through 5'; end if;
+    if v_score is not null and v_score < 0 then raise exception 'Every selected score must be nonnegative'; end if;
     if item.raw_score is distinct from v_score then
       old_row:=jsonb_build_object('raw_score',item.raw_score,'competition_points',item.competition_points,'is_locked',item.is_locked,'is_dropped',item.is_dropped);
-      -- An admin can clear an erroneous score by choosing the blank option.
+      -- An admin can clear an erroneous score by leaving the field blank.
       -- That score becomes available for team resubmission; other cells retain
       -- their own lock state and are still protected by submit_team_essay.
       update public.essays set raw_score=v_score,
@@ -357,12 +378,13 @@ begin
   end if;
 end $$;
 
-create or replace function public.admin_set_essay_score(p_essay_id uuid,p_raw_score integer) returns void
+drop function if exists public.admin_set_essay_score(uuid,integer);
+create or replace function public.admin_set_essay_score(p_essay_id uuid,p_raw_score bigint) returns void
 language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_team uuid; v_member uuid; old_row jsonb; new_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
-  if p_raw_score is null or p_raw_score not between 0 and 5 then raise exception 'Raw score must be 0 through 5'; end if;
+  if p_raw_score is null or p_raw_score < 0 then raise exception 'Points must be nonnegative'; end if;
   select m.team_id,e.member_id,jsonb_build_object('raw_score',e.raw_score,'competition_points',e.competition_points,'is_locked',e.is_locked,'is_dropped',e.is_dropped)
     into v_team,v_member,old_row from public.essays e join public.members m on m.id=e.member_id where e.id=p_essay_id for update of e;
   if v_team is null then raise exception 'Essay not found'; end if;
@@ -374,7 +396,7 @@ end $$;
 
 create or replace function public.admin_set_essay_dropped(p_essay_id uuid,p_dropped boolean) returns void
 language plpgsql security definer set search_path=public,pg_temp as $$
-declare v_team uuid; v_member uuid; v_previous_member uuid; v_essay_number smallint; v_locked boolean; v_score smallint; v_dropped boolean; v_previous_essay uuid; old_row jsonb; new_row jsonb; previous_row jsonb;
+declare v_team uuid; v_member uuid; v_previous_member uuid; v_essay_number smallint; v_locked boolean; v_score bigint; v_dropped boolean; v_previous_essay uuid; old_row jsonb; new_row jsonb; previous_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
   if p_dropped is null then raise exception 'Drop status is required'; end if;
@@ -510,17 +532,17 @@ grant all on all tables in schema public to service_role;
 grant usage,select on all sequences in schema public to service_role;
 grant select on public.public_leaderboard to anon,authenticated;
 grant select on public.teams,public.members,public.essays,public.team_extra_points,public.audit_log to authenticated;
-revoke all on function public.current_team_id(),public.is_competition_admin(),public.team_dashboard(),public.submit_essay(uuid,integer),public.submit_team_essay(integer,integer[]),public.admin_add_essay(),public.admin_remove_essay(),public.admin_overview(),public.admin_set_essay_lock(uuid,boolean),public.admin_set_team_essay_lock(uuid,integer,boolean),public.admin_set_team_essay_scores(uuid,integer,integer[]),public.admin_set_essay_score(uuid,integer),public.admin_set_essay_dropped(uuid,boolean),public.admin_set_extra_lock(uuid,boolean),public.admin_set_extra_points(uuid,integer),public.admin_audit_log(integer) from public,anon,authenticated;
+revoke all on function public.current_team_id(),public.is_competition_admin(),public.team_dashboard(),public.submit_essay(uuid,bigint),public.submit_team_essay(integer,bigint[]),public.admin_add_essay(),public.admin_remove_essay(),public.admin_overview(),public.admin_set_essay_lock(uuid,boolean),public.admin_set_team_essay_lock(uuid,integer,boolean),public.admin_set_team_essay_scores(uuid,integer,bigint[]),public.admin_set_essay_score(uuid,bigint),public.admin_set_essay_dropped(uuid,boolean),public.admin_set_extra_lock(uuid,boolean),public.admin_set_extra_points(uuid,integer),public.admin_audit_log(integer) from public,anon,authenticated;
 grant execute on function public.current_team_id(),public.is_competition_admin() to authenticated;
 grant execute on function public.team_dashboard() to authenticated;
-grant execute on function public.submit_team_essay(integer,integer[]) to authenticated;
+grant execute on function public.submit_team_essay(integer,bigint[]) to authenticated;
 grant execute on function public.admin_add_essay() to authenticated;
 grant execute on function public.admin_remove_essay() to authenticated;
 grant execute on function public.admin_overview() to authenticated;
 grant execute on function public.admin_set_essay_lock(uuid,boolean) to authenticated;
 grant execute on function public.admin_set_team_essay_lock(uuid,integer,boolean) to authenticated;
-grant execute on function public.admin_set_team_essay_scores(uuid,integer,integer[]) to authenticated;
-grant execute on function public.admin_set_essay_score(uuid,integer) to authenticated;
+grant execute on function public.admin_set_team_essay_scores(uuid,integer,bigint[]) to authenticated;
+grant execute on function public.admin_set_essay_score(uuid,bigint) to authenticated;
 grant execute on function public.admin_set_essay_dropped(uuid,boolean) to authenticated;
 grant execute on function public.admin_set_extra_lock(uuid,boolean) to authenticated;
 grant execute on function public.admin_set_extra_points(uuid,integer) to authenticated;

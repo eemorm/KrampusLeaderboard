@@ -1,7 +1,8 @@
 import {isConfigured, configurationMessage, login, createPrivateClient} from "./supabase.js";
-import {competitionPoints, formatScore, summarizeTeam} from "./scoring.js";
-import {readToken, storeToken, clearToken, escapeHTML, scoreOptions} from "./authentication.js";
+import {competitionPoints, formatScore, summarizeTeam} from "./scoring.js?v=points-1";
+import {readToken, storeToken, clearToken, escapeHTML} from "./authentication.js";
 import {loadTeamConfig, getTeamById, mapMembers} from "./team-config.js";
+import {loadEssayNames, essayName} from "./essay-config.js";
 
 const loginPanel = document.querySelector("#login-panel");
 const dashboard = document.querySelector("#team-dashboard");
@@ -11,6 +12,7 @@ let auth = readToken("team");
 const existingAdminAuth = readToken("admin");
 let client = null;
 let team = null;
+let essayNames = [];
 
 function showError(message) { errorBox.textContent = message; }
 function notice(message, type = "success") {
@@ -78,16 +80,18 @@ function signOut() {
 }
 
 async function loadDashboard() {
-  const [identity, dashboardResult, config] = await Promise.all([
+  const [identity, dashboardResult, config, names] = await Promise.all([
     client.from("teams").select("id").single(),
     client.rpc("team_dashboard"),
-    loadTeamConfig()
+    loadTeamConfig(),
+    loadEssayNames()
   ]);
   if (identity.error) throw identity.error;
   const {data, error} = dashboardResult;
   if (error) throw error;
   const configuredTeam = getTeamById(config, identity.data.id);
   const mapping = mapMembers(configuredTeam, data.members || []);
+  essayNames = names;
   team = {
     ...data,
     team_name: configuredTeam?.name || `Unmapped team (${identity.data.id})`,
@@ -98,6 +102,7 @@ async function loadDashboard() {
 }
 
 function renderEssayRow(essayNumber, members) {
+  const label = essayName(essayNames, essayNumber);
   const essays = members.map(member => member.essays.find(item => item.essay_number === essayNumber));
   const lockedCount = essays.filter(essay => essay.is_locked).length;
   const locked = lockedCount === essays.length;
@@ -107,14 +112,14 @@ function renderEssayRow(essayNumber, members) {
   const scores = essays.map((essay, index) => {
     const correction = !essay.is_locked && essay.raw_score !== null;
     const disabled = essay.is_locked || correction;
-    return `<td><div class="grid-score-cell"><select class="raw-score" data-member-number="${members[index].member_number}" aria-label="${escapeHTML(members[index].display_name)} essay ${essayNumber} score" ${disabled ? "disabled" : ""}>${scoreOptions(essay.raw_score)}</select><span class="points-output">${essay.competition_points === null ? "—" : `${essay.competition_points} pts`}</span></div></td>`;
+    return `<td><div class="grid-score-cell"><input class="raw-score" type="number" min="0" step="1" inputmode="numeric" placeholder="Points" value="${essay.raw_score ?? ""}" data-member-number="${members[index].member_number}" aria-label="${escapeHTML(members[index].display_name)} ${escapeHTML(label)} points" ${disabled ? "disabled" : ""}></div></td>`;
   }).join("");
   const action = locked
     ? '<span class="status-pill locked">Locked</span>'
     : pendingAdminCorrection
       ? '<span class="status-pill">Awaiting admin</span>'
       : `<button class="button button-primary button-small row-save" type="button">Submit & lock</button>`;
-  return `<tr class="essay-grid-row" data-essay-number="${essayNumber}"><th scope="row">Essay ${essayNumber}</th>${scores}<td><span class="status-pill ${statusClass}">${status}</span></td><td>${action}</td></tr>`;
+  return `<tr class="essay-grid-row" data-essay-number="${essayNumber}"><th scope="row">${escapeHTML(label)}</th>${scores}<td><span class="status-pill ${statusClass}">${status}</span></td><td>${action}</td></tr>`;
 }
 
 function render() {
@@ -145,18 +150,6 @@ function render() {
 
   dashboard.querySelector("#team-sign-out").onclick = signOut;
   dashboard.querySelector("#refresh-dashboard").onclick = () => loadDashboard().catch(error => notice(error.message, "error"));
-  dashboard.querySelectorAll(".raw-score").forEach(select => {
-    select.addEventListener("change", () => {
-      const row = select.closest("tr");
-      try {
-        const points = competitionPoints(select.value);
-        select.closest(".grid-score-cell").querySelector(".points-output").textContent = points === null ? "—" : `${points} pts`;
-      } catch {
-        select.value = "";
-        select.closest(".grid-score-cell").querySelector(".points-output").textContent = "—";
-      }
-    });
-  });
   dashboard.querySelectorAll(".row-save").forEach(button => button.addEventListener("click", async () => {
     const row = button.closest("tr");
     const essayNumber = Number(row.dataset.essayNumber);
@@ -164,8 +157,9 @@ function render() {
       const member = team.members.find(item => Number(item.member_number) === Number(select.dataset.memberNumber));
       return select.disabled ? member?.essays.find(item => item.essay_number === essayNumber).raw_score : select.value;
     });
-    if (values.some(value => value === "" || value === null)) return notice("Choose a score for every team member first.", "error");
-    if (!confirm(`Submit and lock Essay ${essayNumber} for the whole team? Locked scores cannot be changed by the team.`)) return;
+    if (values.some(value => value === "" || value === null)) return notice("Enter points for every team member first.", "error");
+    try { values.forEach(competitionPoints); } catch (error) { return notice(error.message, "error"); }
+    if (!confirm(`Submit and lock ${essayName(essayNames, essayNumber)} for the whole team? Locked scores cannot be changed by the team.`)) return;
     button.disabled = true;
     button.textContent = "Saving…";
     try {

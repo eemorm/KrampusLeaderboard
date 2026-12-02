@@ -11,6 +11,7 @@ admin.html                         Administrator dashboard
 css/                               Shared and page styles
 js/                                Browser modules and scoring logic
 data/teams.json                    Local team/member display-name mapping
+data/essays.json                   Essay names, in essay-number order
 supabase/schema.sql                Schema, seed data, RLS, and RPCs
 supabase/functions/competition-api/ PIN verification and bootstrap function
 scripts/bootstrap-credentials.mjs  One-time hidden PIN setup prompt
@@ -29,7 +30,7 @@ This JWT approach needs the Supabase project’s legacy HS256 JWT signing secret
 
 1. Create a Supabase project at [supabase.com](https://supabase.com/). Save the database password in a password manager.
 2. In **Project Settings → API**, copy the Project URL and publishable key (or legacy anon key). Never copy the `service_role` key into this repository.
-3. Open **SQL Editor → New query**, paste all of `supabase/schema.sql`, and run it. The script creates seven placeholder teams, 29 placeholder members (Team 7 has five), 435 initial essay rows, and one extra-points row per team. It also installs the scoring constraints, private functions, RLS policies, and the public-only leaderboard view. If the project already has this app installed, run the updated script again after pulling code changes; it preserves submissions and the current essay count. The current administrator score correction supports clearing a bad score so the team can resubmit it.
+3. Open **SQL Editor → New query**, paste all of `supabase/schema.sql`, and run it. The script creates seven placeholder teams, 29 placeholder members (Team 7 has five), 435 initial essay rows, and one extra-points row per team. It also installs the scoring constraints, private functions, RLS policies, and the public-only leaderboard view. If the project already has this app installed, run the updated script again after pulling code changes; it preserves submissions and the current essay count. Existing 0–5 entries retain their previously calculated point values. The current administrator score correction supports clearing a bad score so the team can resubmit it.
 4. In **Project Settings → API → JWT Settings**, ensure the project supports HS256 tokens using its legacy JWT secret. Copy that secret only for the next Edge Function secret setup.
 5. Install the [Supabase CLI](https://supabase.com/docs/guides/cli), sign in with `supabase login`, then link this folder to the project with `supabase link --project-ref YOUR_PROJECT_REF`.
 6. Set the Edge Function secrets. Get the service-role key from the Supabase API settings and create a long random one-time bootstrap secret (at least 32 random characters). Put them in the ignored local file `supabase/functions/.env` (create the file; it is excluded by `.gitignore`), then push them to Supabase from that file:
@@ -90,7 +91,7 @@ The one-time bootstrap script maps PINs by the current database team names. If y
 
 1. Push this project to a GitHub repository and make sure `main` is the deployment branch (or adjust `.github/workflows/deploy.yml`).
 2. In **Settings → Pages**, select **GitHub Actions** as the build and deployment source.
-3. Push to `main`. The workflow runs `npm test` and JavaScript syntax checks, packages only the three HTML pages plus `css/` and `js/`, then deploys that artifact. Relative links and module paths work for a project subpath. Pull requests to `main` run the checks without deploying.
+3. Push to `main`. The workflow runs `npm test` and JavaScript syntax checks, packages the three HTML pages plus `css/`, `js/`, and the two public JSON files, then deploys that artifact. Relative links and module paths work for a project subpath. Pull requests to `main` run the checks without deploying.
 4. In the repository’s **Actions** tab, open **Build and deploy to GitHub Pages** to see the exact failed step if a run is red. Confirm the workflow file exists on `main`, the repository’s default branch is `main`, and **Settings → Pages → Build and deployment → Source** is set to **GitHub Actions**. The first deployment may need that Pages source setting before the workflow can publish.
 5. Add the published site origin to Supabase **Authentication → URL Configuration → Site URL / Redirect URLs** if required by your project settings. The app does not use Supabase’s hosted sign-in redirect flow, but the site origin should still be registered for project consistency.
 
@@ -98,18 +99,11 @@ The browser’s publishable/anon key is intentionally public. Keep RLS and the e
 
 ## Scoring and data integrity
 
-Raw score conversion is centralized in `js/scoring.js` and mirrored by a stored generated database column:
+Essay scores are typed directly as nonnegative whole points, with no 0–5 scale or UI maximum. The database stores them as 64-bit integers. The browser accepts values through JavaScript's safe-integer range (0 to 9,007,199,254,740,991). A member may receive 45 points while another receives 51 for the same essay. Teams submit one essay number at a time with one score for every member in a single atomic operation. The RPC verifies the signed team identity and locks all member scores for that essay together. Only administrators can enter, change, and lock extra points. Extra points are whole numbers, including negative values and zero, and are included in the public and team totals after they are locked. The team dashboard shows one combined total and has no separate extra-points value or controls. Admin score corrections preserve the essay’s current lock state and are audited; administrators can also lock or unlock all team scores for an essay number together. Individual member totals remain inside the authenticated team/admin dashboard and are never in the public view.
 
-| Raw score | Competition points |
-| ---: | ---: |
-| 0 | 0 |
-| 1 | 0 |
-| 2 | 9 |
-| 3 | 13 |
-| 4 | 15 |
-| 5 | 18 |
+## Essay names
 
-The database rejects scores outside 0–5. Teams submit one essay number at a time with one score for every member in a single atomic operation. The RPC verifies the signed team identity, recalculates points in Postgres, and locks all member scores for that essay together. Only administrators can enter, change, and lock extra points. Extra points are whole numbers, including negative values and zero, and are included in the public and team totals after they are locked. The team dashboard shows one combined total and has no separate extra-points value or controls. Admin score corrections preserve the essay’s current lock state and are audited; administrators can also lock or unlock all team scores for an essay number together. Individual member totals remain inside the authenticated team/admin dashboard and are never in the public view.
+Edit `data/essays.json` to rename essays. Each entry is a name in essay-number order: the first name is Essay 1, the second is Essay 2, and so on. Keep the JSON commas and quotes. When an administrator adds an essay in the dashboard, it appears immediately with a default name such as “Essay 16”; add a sixteenth entry to the file when you want to rename it. Removing the latest essay does not require removing its name. Commit and deploy the file after editing it for the live site to show new names; local refreshes load the latest file.
 
 Unlocking extra points clears the previous value so an administrator can enter and lock a new one. After updating the site code, rerun `supabase/schema.sql` in the Supabase SQL Editor to remove the former team submission function and restrict extra-point reads to administrators. Teams can use **Refresh** or return to their tab to see an administrator's latest essay changes.
 
@@ -119,7 +113,7 @@ The admin dashboard shows **Number of Essays** with small **−** and **+** cont
 
 ## Administrator access
 
-Use the shared **Log in** link in the site header. Entering the administrator PIN opens the admin dashboard; a team PIN opens that team’s score dashboard. The admin dashboard shows each team’s total, progress, extra points, member totals, essay scores, and pending essays. To clear a mistaken score, choose **Choose…** in that member’s score cell and click **Save scores**. After confirmation, the database clears and unlocks that score for team resubmission; other already-entered scores in the row are locked and audited. The team dashboard then offers the row for resubmission. Selecting a numeric score saves a correction while preserving its lock state. Group lock/unlock, correction, and re-submission actions require confirmation and create audit records with the administrator identity, affected team/essay/member, previous and new values, and timestamp.
+Use the shared **Log in** link in the site header. Entering the administrator PIN opens the admin dashboard; a team PIN opens that team’s score dashboard. The admin dashboard shows each team’s total, progress, extra points, member totals, essay scores, and pending essays. To clear a mistaken score, empty that member’s score field and click **Save scores**. After confirmation, the database clears and unlocks that score for team resubmission; other already-entered scores in the row are locked and audited. The team dashboard then offers the row for resubmission. Typing a new point value saves a correction while preserving its lock state. Group lock/unlock, correction, and re-submission actions require confirmation and create audit records with the administrator identity, affected team/essay/member, previous and new values, and timestamp.
 
 ## Backups and maintenance
 
