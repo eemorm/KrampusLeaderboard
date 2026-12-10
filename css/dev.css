@@ -9,8 +9,6 @@
   padding: .75rem;
 }
 
-.dev-review-table { min-width: 35rem; }
-
 .dev-team {
   margin-block: .75rem;
   border: 1px solid var(--border, currentColor);

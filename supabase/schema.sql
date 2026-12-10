@@ -53,6 +53,7 @@ create table if not exists public.competition_settings (
   singleton boolean primary key default true check (singleton),
   essay_count integer not null check (essay_count between 1 and 32767)
 );
+alter table public.competition_settings add column if not exists ended_at timestamptz;
 insert into public.competition_settings(singleton,essay_count)
 select true,coalesce((select max(essay_number) from public.essays),15)
 on conflict(singleton) do nothing;
@@ -183,12 +184,14 @@ select t.team_name,
   end as score_uncertainty,
   case when pace.points_per_score is not null then
     coalesce(p.forecast_essay_points,0) + extra.points + pace.maximum_points_per_score * coalesce(p.remaining_slots,0)
-  end as maximum_final_score
+  end as maximum_final_score,
+  settings.ended_at
 from public.teams t
 left join team_progress p on p.team_id=t.id
 left join team_forecast forecast on forecast.team_id=t.id
 left join public.team_extra_points x on x.team_id=t.id
 cross join competition_pace pace
+cross join public.competition_settings settings
 cross join lateral (select case when x.is_locked then coalesce(x.points,0)::bigint else 0 end as points) extra;
 
 create or replace function public.current_team_id() returns uuid language sql stable as $$
@@ -198,6 +201,65 @@ create or replace function public.is_competition_admin() returns boolean languag
   select coalesce(auth.jwt()->'app_metadata'->>'competition_role'='admin',false)
 $$;
 
+-- Serialize score writes with ending or clearing the competition.
+create or replace function public.require_open_competition() returns void
+language plpgsql set search_path=public,pg_temp as $$
+declare v_ended_at timestamptz;
+begin
+  select ended_at into strict v_ended_at from public.competition_settings where singleton for update;
+  if v_ended_at is not null then
+    raise exception 'The competition has ended. Scores are permanently locked.' using errcode='23514';
+  end if;
+end $$;
+
+create or replace function public.manage_competition(p_action text,p_admin_id uuid,p_unlock_id uuid) returns void
+language plpgsql security definer set search_path=public,pg_temp as $$
+declare v_essay integer; v_scores integer; v_extras integer; v_ended_at timestamptz;
+begin
+  if p_unlock_id is null or not exists(select 1 from public.admin_credentials where singleton and admin_id=p_admin_id) then
+    raise exception 'Administrator authorization required.' using errcode='42501';
+  end if;
+  perform public.require_open_competition();
+  if exists(select 1 from public.audit_log
+    where action in ('competition_ended','competition_scores_cleared') and new_value->>'unlock_id'=p_unlock_id::text) then
+    raise exception 'Unlock these actions again before making another change.' using errcode='23514';
+  end if;
+
+  if p_action='end' then
+    if not exists(select 1 from public.essays where raw_score is not null)
+      and not exists(select 1 from public.team_extra_points where points is not null) then
+      raise exception 'Record at least one score before ending the competition.' using errcode='23514';
+    end if;
+    select e.essay_number into v_essay
+    from public.essays e join public.members m on m.id=e.member_id
+    group by m.team_id,e.essay_number
+    having count(e.raw_score)=5 and not bool_or(e.is_dropped)
+    order by e.essay_number limit 1;
+    if found then
+      raise exception 'Choose an excluded member for Essay % on the five-person team before ending the competition.', v_essay using errcode='23514';
+    end if;
+    v_ended_at:=clock_timestamp();
+    update public.essays set is_locked=true,submitted_at=coalesce(submitted_at,v_ended_at),updated_at=v_ended_at
+      where raw_score is not null and not is_locked;
+    update public.team_extra_points set is_locked=true,submitted_at=coalesce(submitted_at,v_ended_at),updated_at=v_ended_at
+      where points is not null and not is_locked;
+    update public.competition_settings set ended_at=v_ended_at where singleton;
+    insert into public.audit_log(administrator_id,action,new_value)
+      values(p_admin_id,'competition_ended',jsonb_build_object('ended_at',v_ended_at,'unlock_id',p_unlock_id));
+  elsif p_action='clear' then
+    update public.essays set raw_score=null,is_locked=false,is_dropped=false,submitted_at=null,updated_at=clock_timestamp()
+      where raw_score is not null or is_locked or is_dropped or submitted_at is not null;
+    get diagnostics v_scores=row_count;
+    update public.team_extra_points set points=null,is_locked=false,submitted_at=null,updated_at=clock_timestamp()
+      where points is not null or is_locked or submitted_at is not null;
+    get diagnostics v_extras=row_count;
+    insert into public.audit_log(administrator_id,action,new_value)
+      values(p_admin_id,'competition_scores_cleared',jsonb_build_object('essay_rows',v_scores,'extra_point_rows',v_extras,'unlock_id',p_unlock_id));
+  else
+    raise exception 'Unknown competition action.' using errcode='22023';
+  end if;
+end $$;
+
 create or replace function public.team_dashboard() returns jsonb
 language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_team uuid; result jsonb;
@@ -205,6 +267,7 @@ begin
   v_team:=public.current_team_id();
   if v_team is null or public.is_competition_admin() then raise exception 'Team session required'; end if;
   select jsonb_build_object('team_name',t.team_name,'essay_count',(select essay_count from public.competition_settings where singleton),
+    'ended_at',(select ended_at from public.competition_settings where singleton),
     'overall_score',coalesce((select sum(e.competition_points) from public.members m join public.essays e on e.member_id=m.id where m.team_id=t.id and e.is_locked and not e.is_dropped),0)
       +case when x.is_locked then coalesce(x.points,0) else 0 end,
     'members',coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'member_name',m.member_name,'member_number',m.member_number,
@@ -221,6 +284,7 @@ declare v_team uuid; v_owner uuid;
 begin
   v_team:=public.current_team_id();
   if v_team is null or public.is_competition_admin() then raise exception 'Team session required'; end if;
+  perform public.require_open_competition();
   if p_raw_score is null or p_raw_score < 0 then raise exception 'Points must be nonnegative'; end if;
   select m.team_id into v_owner from public.essays e join public.members m on m.id=e.member_id where e.id=p_essay_id for update of e;
   if v_owner is null or v_owner<>v_team then raise exception 'Essay is not part of this team'; end if;
@@ -237,6 +301,7 @@ declare v_team uuid; v_member_count integer; v_updated integer:=0; item record; 
 begin
   v_team:=public.current_team_id();
   if v_team is null or public.is_competition_admin() then raise exception 'Team session required'; end if;
+  perform public.require_open_competition();
   if p_essay_number is null or p_essay_number < 1 then raise exception 'Essay number must be positive'; end if;
   select count(*) into v_member_count from public.members where team_id=v_team;
   if v_member_count not in (4,5) or p_raw_scores is null or cardinality(p_raw_scores)<>v_member_count then raise exception 'Submit one score for every team member'; end if;
@@ -267,7 +332,8 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare result jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
-  select coalesce(jsonb_agg(jsonb_build_object('id',t.id,'team_name',t.team_name,'essay_count',(select essay_count from public.competition_settings where singleton),'overall_score',
+  select coalesce(jsonb_agg(jsonb_build_object('id',t.id,'team_name',t.team_name,'essay_count',(select essay_count from public.competition_settings where singleton),
+    'ended_at',(select ended_at from public.competition_settings where singleton),'overall_score',
     coalesce((select sum(e.competition_points) from public.members m join public.essays e on e.member_id=m.id where m.team_id=t.id and e.is_locked and not e.is_dropped),0)+case when x.is_locked then coalesce(x.points,0) else 0 end,
     'submitted_essays',(select count(*) from public.members m join public.essays e on e.member_id=m.id where m.team_id=t.id and e.is_locked),
     'maximum_essays',(select count(*) from public.members m where m.team_id=t.id)*(select essay_count from public.competition_settings where singleton),'extra_points',x.points,'extra_locked',x.is_locked,
@@ -291,6 +357,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_previous integer; v_next integer; v_members integer; v_inserted integer;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   select essay_count into v_previous from public.competition_settings where singleton for update;
   if v_previous is null then raise exception 'Competition essay count is unavailable'; end if;
   if (select max(essay_number) from public.essays) is distinct from v_previous then
@@ -321,6 +388,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_previous integer; v_members integer; v_deleted integer;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   select essay_count into v_previous from public.competition_settings where singleton for update;
   if v_previous is null then raise exception 'Competition essay count is unavailable'; end if;
   if (select max(essay_number) from public.essays) is distinct from v_previous then
@@ -351,6 +419,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_member_count integer; item record; old_row jsonb; new_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   if p_locked is null or p_essay_number is null or p_essay_number < 1 then raise exception 'Essay lock selection is invalid'; end if;
   perform 1 from public.teams where id=p_team_id for update;
   select count(*) into v_member_count from public.members where team_id=p_team_id;
@@ -389,6 +458,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_member_count integer; item record; v_score bigint; old_row jsonb; new_row jsonb; v_changes integer:=0; v_cleared boolean:=false;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   if p_essay_number is null or p_essay_number < 1 then raise exception 'Essay number must be positive'; end if;
   perform 1 from public.teams where id=p_team_id for update;
   select count(*) into v_member_count from public.members where team_id=p_team_id;
@@ -443,6 +513,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_team uuid; v_member uuid; old_row jsonb; new_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   if p_raw_score is null or p_raw_score < 0 then raise exception 'Points must be nonnegative'; end if;
   select m.team_id,e.member_id,jsonb_build_object('raw_score',e.raw_score,'competition_points',e.competition_points,'is_locked',e.is_locked,'is_dropped',e.is_dropped)
     into v_team,v_member,old_row from public.essays e join public.members m on m.id=e.member_id where e.id=p_essay_id for update of e;
@@ -458,6 +529,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare v_team uuid; v_member uuid; v_previous_member uuid; v_essay_number smallint; v_locked boolean; v_score bigint; v_dropped boolean; v_previous_essay uuid; old_row jsonb; new_row jsonb; previous_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   if p_dropped is null then raise exception 'Drop status is required'; end if;
   select m.team_id into v_team from public.essays e join public.members m on m.id=e.member_id where e.id=p_essay_id;
   if v_team is null then raise exception 'Essay not found'; end if;
@@ -495,6 +567,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare old_row jsonb; new_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   select jsonb_build_object('points',points,'is_locked',is_locked) into old_row from public.team_extra_points where team_id=p_team_id for update;
   if old_row is null then raise exception 'Team extra points not found'; end if;
   if p_locked and (old_row->>'points') is null then raise exception 'Set extra points before locking'; end if;
@@ -513,6 +586,7 @@ language plpgsql security definer set search_path=public,pg_temp as $$
 declare old_row jsonb; new_row jsonb;
 begin
   if not public.is_competition_admin() then raise exception 'Administrator session required'; end if;
+  perform public.require_open_competition();
   select jsonb_build_object('points',points,'is_locked',is_locked) into old_row from public.team_extra_points where team_id=p_team_id for update;
   if old_row is null then raise exception 'Team extra points not found'; end if;
   if (old_row->>'is_locked')::boolean then raise exception 'Unlock extra points before editing'; end if;
@@ -607,6 +681,8 @@ grant execute on function public.admin_set_extra_lock(uuid,boolean) to authentic
 grant execute on function public.admin_set_extra_points(uuid,integer) to authenticated;
 grant execute on function public.admin_audit_log(integer) to authenticated;
 revoke all on function public.admin_write_audit(text,uuid,uuid,uuid,jsonb,jsonb) from public,anon,authenticated;
+revoke all on function public.require_open_competition(),public.manage_competition(text,uuid,uuid) from public,anon,authenticated;
+grant execute on function public.manage_competition(text,uuid,uuid) to service_role;
 revoke all on function public.auth_attempt_allowed(text),public.auth_clear_attempt(text),public.claim_credential_setup() from public,anon,authenticated;
 grant execute on function public.auth_attempt_allowed(text),public.auth_clear_attempt(text),public.claim_credential_setup() to service_role;
 notify pgrst, 'reload schema';

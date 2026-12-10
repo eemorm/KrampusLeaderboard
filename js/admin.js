@@ -1,8 +1,9 @@
-import {createPrivateClient} from "./supabase.js";
+import {adminAction, createPrivateClient} from "./supabase.js?v=locked-actions-1";
 import {formatScore, competitionPoints} from "./scoring.js?v=points-1";
 import {readToken, clearToken, escapeHTML} from "./authentication.js";
 import {loadTeamConfig, getTeamById, mapMembers} from "./team-config.js";
 import {loadEssayNames, essayName} from "./essay-config.js";
+import {winnerScreen} from "./winner.js";
 
 const dashboard = document.querySelector("#admin-dashboard");
 const auth = readToken("admin");
@@ -50,12 +51,16 @@ function signOut() {
 
 function render(teams, audit) {
   const essayCount = teams[0]?.essay_count ?? teams[0]?.members[0]?.essays.length ?? 0;
+  const ended = Boolean(teams[0]?.ended_at);
   dashboard.innerHTML = `
-    <header class="admin-heading"><div><p class="eyebrow">ADMIN</p><h1 class="admin-title">Competition scores</h1></div><div class="admin-heading-actions"><div class="essay-count-control"><span class="essay-count-title">Number of Essays</span><div class="essay-stepper"><button id="admin-remove-essay" type="button" aria-label="Remove latest essay" ${essayCount <= 1 ? "disabled" : ""}>−</button><output aria-live="polite">${essayCount}</output><button id="admin-add-essay" type="button" aria-label="Add essay" ${essayCount >= 32767 ? "disabled" : ""}>+</button></div></div><button class="button button-secondary button-small" id="admin-sign-out">Sign out</button></div></header>
+    <header class="admin-heading"><div><p class="eyebrow">ADMIN</p><h1 class="admin-title">Competition scores</h1></div><div class="admin-heading-actions"><div class="essay-count-control"><span class="essay-count-title">Number of Essays</span><div class="essay-stepper"><button id="admin-remove-essay" type="button" aria-label="Remove latest essay" ${ended || essayCount <= 1 ? "disabled" : ""}>−</button><output aria-live="polite">${essayCount}</output><button id="admin-add-essay" type="button" aria-label="Add essay" ${ended || essayCount >= 32767 ? "disabled" : ""}>+</button></div></div><button class="button button-secondary button-small" id="admin-sign-out">Sign out</button></div></header>
     <div class="dashboard-notice hidden" role="status"></div>
+    ${ended ? '<p class="drop-rule">The competition has ended. Scores are permanently locked.</p>' : ""}
     <div id="admin-teams">${teams.map(renderTeam).join("")}</div>
-    <section class="admin-audit"><h2>Recent changes</h2><div class="audit-list">${audit.length ? audit.map(renderAudit).join("") : "No changes recorded."}</div></section>`;
+    <section class="admin-audit"><h2>Recent changes</h2><div class="audit-list">${audit.length ? audit.map(renderAudit).join("") : "No changes recorded."}</div></section>
+    ${lockedActions(ended)}`;
   dashboard.querySelector("#admin-sign-out").onclick = signOut;
+  bindLockedActions(teams);
   const changeEssayCount = async direction => {
     const adding = direction === 1;
     const prompt = adding
@@ -91,8 +96,123 @@ function render(teams, audit) {
       button.textContent = expanded ? "Show scores" : "Hide scores";
     });
   });
-  bindEssayActions();
-  bindExtraActions();
+  if (ended) {
+    dashboard.querySelectorAll(".admin-team-detail :is(input, select, button)").forEach(control => control.disabled = true);
+  } else {
+    bindEssayActions();
+    bindExtraActions();
+  }
+}
+
+function lockedActions(ended) {
+  return `<details class="admin-audit" id="admin-locked-actions">
+    <summary>Locked actions</summary>
+    <form id="admin-unlock-actions" autocomplete="off">
+      <label>Admin PIN <input name="pin" type="password" required maxlength="64" autocomplete="off"></label>
+      <label>Repeat admin PIN <input name="repeated_pin" type="password" required maxlength="64" autocomplete="off"></label>
+      <button class="button button-secondary button-small" type="submit">Unlock</button>
+    </form>
+    <p id="admin-action-status" role="status"></p>
+    <div id="admin-unlocked-actions" hidden>
+      <div class="admin-locked-buttons">
+        ${ended ? "" : '<button class="button button-primary button-small" type="button" data-operation="end">End competition</button><button class="button button-secondary button-small" type="button" data-operation="clear">Clear all scores</button>'}
+        <button class="button button-secondary button-small" type="button" id="admin-test-winner">Test win screen</button>
+        <button class="button button-secondary button-small" type="button" id="admin-lock-actions">Lock section</button>
+      </div>
+      <div id="admin-winner-preview" tabindex="-1" hidden></div>
+    </div>
+  </details>`;
+}
+
+function bindLockedActions(teams) {
+  const section = dashboard.querySelector("#admin-locked-actions");
+  const form = section.querySelector("#admin-unlock-actions");
+  const actions = section.querySelector("#admin-unlocked-actions");
+  const status = section.querySelector("#admin-action-status");
+  const preview = section.querySelector("#admin-winner-preview");
+  const unlockButton = form.querySelector("button");
+  let unlockToken = null;
+  let expiryTimer;
+
+  function lock(message = "") {
+    unlockToken = null;
+    clearTimeout(expiryTimer);
+    form.hidden = false;
+    actions.hidden = true;
+    preview.hidden = true;
+    preview.replaceChildren();
+    status.textContent = message;
+  }
+
+  section.querySelector("#admin-lock-actions").onclick = () => {
+    lock();
+    form.elements.pin.focus();
+  };
+  section.addEventListener("toggle", () => {
+    if (!section.open) {
+      form.reset();
+      lock();
+    }
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const {pin, repeated_pin} = Object.fromEntries(new FormData(form));
+    form.reset();
+    unlockButton.disabled = true;
+    status.textContent = "Checking PIN…";
+    try {
+      const unlock = await adminAction(auth.token, {action: "unlock_admin_actions", pin, repeated_pin});
+      if (!section.open) return;
+      unlockToken = unlock.token;
+      expiryTimer = setTimeout(() => lock("The section locked again. Enter the PIN twice to reopen it."), Math.max(0, unlock.expires_at * 1000 - Date.now()));
+      form.hidden = true;
+      actions.hidden = false;
+      status.textContent = "";
+      actions.querySelector("button").focus();
+    } catch (error) {
+      if (error.status === 401) return signOut();
+      status.textContent = error.message;
+    } finally {
+      unlockButton.disabled = false;
+    }
+  });
+
+  section.querySelector("#admin-test-winner").onclick = () => {
+    const scored = teams.filter(team => team.submitted_essays > 0 || team.extra_locked);
+    preview.innerHTML = winnerScreen(scored.length ? scored : [{team_name: "Sample team", overall_score: 100}], {preview: true});
+    preview.hidden = false;
+    preview.focus();
+  };
+
+  const operations = [...actions.querySelectorAll("[data-operation]")];
+  operations.forEach(button => {
+    button.onclick = async () => {
+      const operation = button.dataset.operation;
+      const ending = operation === "end";
+      const message = ending
+        ? "End the competition? All saved scores and extra points will be locked permanently, and the winner screen will go live."
+        : "Clear every essay score, exclusion, and extra-points entry? The essay count and audit history will be kept.";
+      if (!unlockToken || !confirm(message)) return;
+      operations.forEach(control => control.disabled = true);
+      status.textContent = ending ? "Ending competition…" : "Clearing scores…";
+      try {
+        await adminAction(auth.token, {action: "manage_competition", operation, unlock_token: unlockToken});
+      } catch (error) {
+        if (error.status === 401) return signOut();
+        lock(error.message);
+        return;
+      } finally {
+        operations.forEach(control => control.disabled = false);
+      }
+      lock();
+      try {
+        await load();
+        notice(ending ? "Competition ended. The final result is public." : "All scores were cleared.");
+      } catch {
+        notice("The change was saved. Refresh the page to see the updated competition.", "error");
+      }
+    };
+  });
 }
 
 function renderTeam(team) {
@@ -152,6 +272,8 @@ function extraPointsLabel(team, emptyLabel) {
 
 function renderAudit(item) {
   const actions = {
+    competition_ended: "Competition ended",
+    competition_scores_cleared: "All scores cleared",
     essay_added: "Essay added",
     essay_removed: "Essay removed",
     essay_locked: "Essay locked",

@@ -2,12 +2,14 @@ import {createPublicClient, isConfigured, configurationMessage} from "./supabase
 import {forecastTeams, formatWinChance} from "./forecast.js?v=3";
 import {formatScore, rankTeams} from "./scoring.js";
 import {loadTeamConfig, publicTeamName} from "./team-config.js";
+import {winnerScreen} from "./winner.js";
 
 const outlet = document.querySelector("#leaderboard-content");
 const forecastOutlet = document.querySelector("#forecast-content");
 const client = isConfigured() ? createPublicClient() : null;
 let loading = false;
 let lastSnapshot;
+let ended = false;
 
 function state(message, error = false) {
   outlet.innerHTML = `<div class="state-card ${error ? "error-state" : ""}">${error ? `<strong>Leaderboard unavailable</strong>${message}<br><button class="button button-secondary button-small" id="retry-load" style="margin-top:14px">Try again</button>` : message}</div>`;
@@ -48,7 +50,7 @@ async function load() {
     forecastState("Projections are currently unavailable.");
     return;
   }
-  if (loading) return;
+  if (loading || ended) return;
   loading = true;
 
   try {
@@ -61,6 +63,14 @@ async function load() {
     })));
     const snapshot = JSON.stringify(teams);
     if (snapshot === lastSnapshot) return;
+
+    if (teams.some(team => team.ended_at)) {
+      document.querySelector("#leaderboard-title").textContent = "Competition results";
+      document.querySelector("#forecast-section").hidden = true;
+      outlet.innerHTML = winnerScreen(teams);
+      ended = true;
+      return;
+    }
 
     if (teams.every(team => team.overall_score === null)) {
       state('<div class="empty-state"><strong>No scores yet.</strong></div>');

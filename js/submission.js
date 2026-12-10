@@ -12,6 +12,7 @@ let auth = readToken("team");
 const existingAdminAuth = readToken("admin");
 let client = null;
 let team = null;
+let teamSnapshot;
 let essayNames = [];
 
 function showError(message) { errorBox.textContent = message; }
@@ -105,6 +106,7 @@ async function loadDashboard() {
     member_mapping_complete: mapping.complete
   };
   render();
+  teamSnapshot = JSON.stringify(data);
 }
 
 function renderEssayRow(essayNumber, members) {
@@ -112,15 +114,18 @@ function renderEssayRow(essayNumber, members) {
   const essays = members.map(member => member.essays.find(item => item.essay_number === essayNumber));
   const lockedCount = essays.filter(essay => essay.is_locked).length;
   const locked = lockedCount === essays.length;
+  const ended = Boolean(team.ended_at);
   const pendingAdminCorrection = essays.some(essay => !essay.is_locked && essay.raw_score !== null);
-  const status = locked ? "Submitted & locked" : lockedCount ? `Partially locked · ${lockedCount}/${essays.length}` : pendingAdminCorrection ? "Awaiting admin" : "Not submitted";
+  const status = locked ? "Submitted & locked" : ended ? "Closed" : lockedCount ? `Partially locked · ${lockedCount}/${essays.length}` : pendingAdminCorrection ? "Awaiting admin" : "Not submitted";
   const statusClass = locked ? "locked" : "";
   const scores = essays.map((essay, index) => {
     const correction = !essay.is_locked && essay.raw_score !== null;
-    const disabled = essay.is_locked || correction;
+    const disabled = ended || essay.is_locked || correction;
     return `<td><div class="grid-score-cell"><input class="raw-score" type="number" min="0" step="1" inputmode="numeric" placeholder="Points" value="${essay.raw_score ?? ""}" data-member-number="${members[index].member_number}" aria-label="${escapeHTML(members[index].display_name)} ${escapeHTML(label)} points" ${disabled ? "disabled" : ""}></div></td>`;
   }).join("");
-  const action = locked
+  const action = ended
+    ? '<span class="status-pill locked">Final</span>'
+    : locked
     ? '<span class="status-pill locked">Locked</span>'
     : pendingAdminCorrection
       ? '<span class="status-pill">Awaiting admin</span>'
@@ -142,11 +147,12 @@ function render() {
       <div><p class="eyebrow">TEAM SCORE DASHBOARD</p><h1>${escapeHTML(team_name)}</h1></div>
       <div class="dashboard-actions"><button class="button button-secondary button-small" id="refresh-dashboard">Refresh</button><button class="button button-secondary button-small" id="team-sign-out">Sign out</button></div>
     </div>
+    ${team.ended_at ? '<div class="dashboard-notice">Competition ended. <a href="./">View the winner</a></div>' : ""}
     ${team.member_mapping_complete ? "" : '<div class="dashboard-notice error" role="alert">Some competitors could not be matched to the local name list. Unmapped records are labeled by competitor number; check data/teams.json before submitting scores.</div>'}
     <section class="progress-card">
       <div class="progress-line"><span>Essay submission progress</span><span>${summary.submitted} / ${maximum} Scores Submitted</span></div>
       <div class="progress-track" role="progressbar" aria-valuenow="${summary.submitted}" aria-valuemin="0" aria-valuemax="${maximum}"><div class="progress-fill" style="width:${maximum ? summary.submitted / maximum * 100 : 0}%"></div></div>
-      <div class="progress-caption">${complete ? "All team essays are submitted and locked." : summary.submitted === 0 ? "Not started" : "In progress · Submit an essay row at a time."}</div>
+      <div class="progress-caption">${team.ended_at ? "Scores are permanently locked." : complete ? "All team essays are submitted and locked." : summary.submitted === 0 ? "Not started" : "In progress · Submit an essay row at a time."}</div>
     </section>
     <div class="team-totals"><div><span>Team total</span><strong>${formatScore(teamTotal)} <small>pts</small></strong></div></div>
     <section class="member-card team-essay-card"><div class="member-heading"><h2>Team essays</h2><span class="member-total">One row locks for every member</span></div>
@@ -190,19 +196,17 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-let checkingEssayCount = false;
+let checkingScores = false;
 setInterval(async () => {
-  if (!client || !team || document.visibilityState !== "visible" || checkingEssayCount) return;
-  checkingEssayCount = true;
+  if (!client || !team || document.visibilityState !== "visible" || checkingScores) return;
+  checkingScores = true;
   try {
     const {data, error} = await client.rpc("team_dashboard");
     if (error || !data) return;
-    const currentCount = team.essay_count ?? team.members[0]?.essays.length;
-    const savedCount = data.essay_count ?? data.members?.[0]?.essays.length;
-    if (savedCount !== currentCount) await loadDashboard();
+    if (JSON.stringify(data) !== teamSnapshot) await loadDashboard();
   } catch (error) {
     notice(error.message, "error");
   } finally {
-    checkingEssayCount = false;
+    checkingScores = false;
   }
 }, 15000);

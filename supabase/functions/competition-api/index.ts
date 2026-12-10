@@ -59,18 +59,70 @@ function matchesSecret(value: string, secret: string): boolean {
   return difference === 0;
 }
 
-async function devOverview(request: Request): Promise<Response> {
-  const token = request.headers.get("authorization")?.match(/^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i)?.[1];
-  if (!token || token.length > 4096) return json({error: "Developer session required."}, 401);
-
+async function verifiedToken(token: unknown, audience: string) {
+  if (typeof token !== "string" || token.length > 4096 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return null;
   const [header, payload, signature] = token.split(".");
-  if (!matchesSecret(signature, await signJwtMessage(`${header}.${payload}`))) {
-    return json({error: "Developer session required."}, 401);
-  }
+  if (!matchesSecret(signature, await signJwtMessage(`${header}.${payload}`))) return null;
   const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload)));
-  if (claims.iss !== `${supabaseUrl}/auth/v1` || claims.aud !== "competition-dev" ||
-      claims.app_metadata?.competition_role !== "dev" || !Number.isSafeInteger(claims.exp) ||
-      claims.exp <= Math.floor(Date.now() / 1000)) {
+  if (claims.iss !== `${supabaseUrl}/auth/v1` || claims.aud !== audience ||
+      !Number.isSafeInteger(claims.exp) || claims.exp <= Math.floor(Date.now() / 1000)) return null;
+  return {claims, signature};
+}
+
+function bearerToken(request: Request) {
+  return request.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+}
+
+async function adminActions(request: Request, body: Record<string, unknown>): Promise<Response> {
+  const session = await verifiedToken(bearerToken(request), "authenticated");
+  if (session?.claims.app_metadata?.competition_role !== "admin") {
+    return json({error: "Administrator session required."}, 401);
+  }
+  const adminId = session.claims.sub;
+
+  if (body.action === "unlock_admin_actions") {
+    const pin = typeof body.pin === "string" ? body.pin.trim() : "";
+    const repeated = typeof body.repeated_pin === "string" ? body.repeated_pin.trim() : "";
+    if (pin.length < 8 || pin.length > 64 || pin !== repeated) {
+      return json({error: "Enter the same administrator PIN in both fields."}, 400);
+    }
+    const key = await attemptKey(request, "admin");
+    const {data: allowed, error: rateError} = await service.rpc("auth_attempt_allowed", {p_key: key});
+    if (rateError) throw rateError;
+    if (!allowed) return json({error: "Too many attempts. Please wait 15 minutes before trying again."}, 429);
+
+    const {data: credentials, error} = await service.from("admin_credentials")
+      .select("pin_salt,pin_hash").eq("singleton", true).eq("admin_id", adminId).maybeSingle();
+    if (error) throw error;
+    if (!credentials || !await verifyPin(pin, credentials.pin_salt, credentials.pin_hash)) {
+      return json({error: "That administrator PIN could not be verified."}, 403);
+    }
+    await service.rpc("auth_clear_attempt", {p_key: key});
+    const now = Math.floor(Date.now() / 1000);
+    const expiresAt = Math.min(now + 300, session.claims.exp);
+    const token = await hmacJwt({
+      iss: `${supabaseUrl}/auth/v1`, aud: "competition-admin-actions", sub: adminId,
+      session: session.signature, iat: now, exp: expiresAt, jti: crypto.randomUUID(),
+    });
+    return json({token, expires_at: expiresAt});
+  }
+
+  if (body.operation !== "end" && body.operation !== "clear") return json({error: "Unknown competition action."}, 400);
+  const unlock = await verifiedToken(body.unlock_token, "competition-admin-actions");
+  if (!unlock || unlock.claims.sub !== adminId || unlock.claims.session !== session.signature) {
+    return json({error: "This section is locked. Enter the administrator PIN twice again."}, 403);
+  }
+  const {error} = await service.rpc("manage_competition", {
+    p_action: body.operation, p_admin_id: adminId, p_unlock_id: unlock.claims.jti,
+  });
+  if (error?.code === "23514") return json({error: error.message}, 409);
+  if (error) throw error;
+  return json({ok: true});
+}
+
+async function devOverview(request: Request): Promise<Response> {
+  const session = await verifiedToken(bearerToken(request), "competition-dev");
+  if (session?.claims.app_metadata?.competition_role !== "dev") {
     return json({error: "Developer session required."}, 401);
   }
 
@@ -106,6 +158,7 @@ Deno.serve(async request=>{
     const body=await request.json();
     if(body.action==="setup")return await configureCredentials(request,body);
     if(body.action==="dev_overview")return await devOverview(request);
+    if(body.action==="unlock_admin_actions"||body.action==="manage_competition")return await adminActions(request,body);
     if(body.action!=="login")return json({error:"Unknown action"},400);
     const role=body.role;
     if(role!=="team"&&role!=="admin")return json({error:"Invalid sign-in request"},400);

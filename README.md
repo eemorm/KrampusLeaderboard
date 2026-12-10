@@ -123,6 +123,10 @@ The admin dashboard shows **Number of Essays** with small **−** and **+** cont
 
 Use the shared **Log in** link in the site header. Entering the administrator PIN opens the admin dashboard; a team PIN opens that team’s score dashboard. The admin dashboard shows each team’s total, progress, extra points, member totals, essay scores, and pending essays. To clear a mistaken score, empty that member’s score field and click **Save scores**. After confirmation, the database clears and unlocks that score for team resubmission; other already-entered scores in the row are locked and audited. The team dashboard then offers the row for resubmission. Typing a new point value saves a correction while preserving its lock state. Group lock/unlock, correction, and re-submission actions require confirmation and create audit records with the administrator identity, affected team/essay/member, previous and new values, and timestamp.
 
+At the bottom of the admin dashboard, below **Recent changes**, open **Locked actions** and enter the same admin PIN twice. The section locks again after five minutes, when closed, or after a successful change. **Test win screen** previews the current leader or tied leaders in the admin page. It leaves the public site and database untouched.
+
+**Clear all scores** clears essay scores, exclusions, and extra points while keeping the essay count and audit history. **End competition** locks every saved score and extra-points entry and replaces the public leaderboard with the winner screen. A five-person essay with five saved scores needs an admin exclusion before the competition can end. Once ended, the app permanently blocks score edits and clearing. Both actions are recorded in the audit history.
+
 ## Backups and maintenance
 
 Before and during the competition, create a Supabase database backup from the project dashboard, or use `supabase db dump --linked` from a trusted machine and store the resulting dump in encrypted storage outside this repository. Do not commit backups or credentials. Confirm backups include the database tables and audit log. Test a restore in a separate project before relying on it.
@@ -149,5 +153,3 @@ supabase functions deploy competition-api
 ```
 
 Analytics use each locked member essay's stored total on the 54-point scale. The 18-point equivalent is the average total divided by three. The database stores a single total per member essay. Submitted averages include excluded scores, and counted averages omit them. Both use individual locked score entries as the denominator and omit team extra points.
-
-**Scores for review** highlights locked scores above 54 and unusual gains between consecutive essays. The gain check uses three to five earlier changes for the member and at least five peer changes for the same essay pair. The increase must exceed both median changes by at least nine points, with a higher threshold when scores vary more. The review table shows the recorded score and the reason it was flagged.

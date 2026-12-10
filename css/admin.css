@@ -50,6 +50,14 @@
 .admin-grid-table .status-pill { white-space: nowrap; }
 .admin-audit { margin-top: 24px; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .admin-audit h2 { margin: 0 0 10px; font-size: 15px; font-weight: 680; }
+#admin-locked-actions summary { font-size: 15px; font-weight: 680; cursor: pointer; }
+#admin-unlock-actions:not([hidden]), .admin-locked-buttons { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+#admin-unlock-actions { margin-top: 12px; }
+#admin-unlock-actions label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+#admin-unlock-actions input { width: 155px; min-height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
+#admin-action-status { margin: 8px 0; font-size: 13px; }
+#admin-action-status:empty { margin: 0; }
+#admin-unlocked-actions, #admin-winner-preview { margin-top: 12px; }
 .audit-list { color: var(--muted); font-size: 10px; line-height: 1.7; }
 .audit-item { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .audit-item strong { color: var(--ink); }

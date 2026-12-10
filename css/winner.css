@@ -1,0 +1,46 @@
+.winner-screen {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: clamp(290px, 52vh, 540px);
+  padding: clamp(24px, 6vw, 80px);
+  border: 1px solid var(--gold);
+  border-radius: 7px;
+  background: radial-gradient(ellipse at top, var(--surface-raised), var(--surface) 70%);
+  text-align: center;
+}
+
+.winner-screen h2 {
+  margin: 0;
+  font-size: clamp(25px, 4vw, 40px);
+  letter-spacing: -.04em;
+}
+
+.winner-label {
+  margin: 0;
+  color: var(--gold);
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.winner-teams {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--gold);
+  font-size: clamp(30px, 7vw, 80px);
+  font-weight: 750;
+  letter-spacing: -.05em;
+  line-height: 1;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.winner-score { margin: 0; font-size: clamp(20px, 3vw, 30px); font-variant-numeric: tabular-nums; }
+.winner-score span { color: var(--muted); font-size: .7em; }
