@@ -57,7 +57,7 @@
 #admin-unlock-actions input { width: 155px; min-height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
 #admin-action-status { margin: 8px 0; font-size: 13px; }
 #admin-action-status:empty { margin: 0; }
-#admin-unlocked-actions, #admin-winner-preview { margin-top: 12px; }
+#admin-unlocked-actions { margin-top: 12px; }
 .audit-list { color: var(--muted); font-size: 10px; line-height: 1.7; }
 .audit-item { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .audit-item strong { color: var(--ink); }

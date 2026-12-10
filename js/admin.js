@@ -3,7 +3,7 @@ import {formatScore, competitionPoints} from "./scoring.js?v=points-1";
 import {readToken, clearToken, escapeHTML} from "./authentication.js";
 import {loadTeamConfig, getTeamById, mapMembers} from "./team-config.js";
 import {loadEssayNames, essayName} from "./essay-config.js";
-import {winnerScreen} from "./winner.js";
+import {WINNER_PREVIEW_KEY} from "./winner.js?v=standings-2";
 
 const dashboard = document.querySelector("#admin-dashboard");
 const auth = readToken("admin");
@@ -60,7 +60,7 @@ function render(teams, audit) {
     <section class="admin-audit"><h2>Recent changes</h2><div class="audit-list">${audit.length ? audit.map(renderAudit).join("") : "No changes recorded."}</div></section>
     ${lockedActions(ended)}`;
   dashboard.querySelector("#admin-sign-out").onclick = signOut;
-  bindLockedActions(teams);
+  bindLockedActions();
   const changeEssayCount = async direction => {
     const adding = direction === 1;
     const prompt = adding
@@ -117,19 +117,17 @@ function lockedActions(ended) {
       <div class="admin-locked-buttons">
         ${ended ? "" : '<button class="button button-primary button-small" type="button" data-operation="end">End competition</button><button class="button button-secondary button-small" type="button" data-operation="clear">Clear all scores</button>'}
         <button class="button button-secondary button-small" type="button" id="admin-test-winner">Test win screen</button>
-        <button class="button button-secondary button-small" type="button" id="admin-lock-actions">Lock section</button>
+        <button class="button button-secondary button-small" type="button" id="admin-lock-actions">Re-lock actions</button>
       </div>
-      <div id="admin-winner-preview" tabindex="-1" hidden></div>
     </div>
   </details>`;
 }
 
-function bindLockedActions(teams) {
+function bindLockedActions() {
   const section = dashboard.querySelector("#admin-locked-actions");
   const form = section.querySelector("#admin-unlock-actions");
   const actions = section.querySelector("#admin-unlocked-actions");
   const status = section.querySelector("#admin-action-status");
-  const preview = section.querySelector("#admin-winner-preview");
   const unlockButton = form.querySelector("button");
   let unlockToken = null;
   let expiryTimer;
@@ -139,8 +137,6 @@ function bindLockedActions(teams) {
     clearTimeout(expiryTimer);
     form.hidden = false;
     actions.hidden = true;
-    preview.hidden = true;
-    preview.replaceChildren();
     status.textContent = message;
   }
 
@@ -178,10 +174,14 @@ function bindLockedActions(teams) {
   });
 
   section.querySelector("#admin-test-winner").onclick = () => {
-    const scored = teams.filter(team => team.submitted_essays > 0 || team.extra_locked);
-    preview.innerHTML = winnerScreen(scored.length ? scored : [{team_name: "Sample team", overall_score: 100}], {preview: true});
-    preview.hidden = false;
-    preview.focus();
+    try {
+      sessionStorage.setItem(WINNER_PREVIEW_KEY, "1");
+    } catch {
+      status.textContent = "Allow site storage in this browser to open the test winner screen.";
+      return;
+    }
+    lock();
+    window.location.assign("./");
   };
 
   const operations = [...actions.querySelectorAll("[data-operation]")];

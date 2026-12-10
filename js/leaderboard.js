@@ -2,10 +2,12 @@ import {createPublicClient, isConfigured, configurationMessage} from "./supabase
 import {forecastTeams, formatWinChance} from "./forecast.js?v=3";
 import {formatScore, rankTeams} from "./scoring.js";
 import {loadTeamConfig, publicTeamName} from "./team-config.js";
-import {winnerScreen} from "./winner.js";
+import {isWinnerPreview, winnerScreen, WINNER_PREVIEW_KEY} from "./winner.js?v=standings-2";
 
 const outlet = document.querySelector("#leaderboard-content");
 const forecastOutlet = document.querySelector("#forecast-content");
+const title = document.querySelector("#leaderboard-title");
+const forecastSection = document.querySelector("#forecast-section");
 const client = isConfigured() ? createPublicClient() : null;
 let loading = false;
 let lastSnapshot;
@@ -61,14 +63,24 @@ async function load() {
       ...team,
       team_name: publicTeamName(config, team.team_name) || `Unmapped team (${team.team_name})`
     })));
-    const snapshot = JSON.stringify(teams);
+    const finished = teams.some(team => team.ended_at);
+    const preview = !finished && isWinnerPreview();
+    const snapshot = JSON.stringify([preview, teams]);
     if (snapshot === lastSnapshot) return;
 
-    if (teams.some(team => team.ended_at)) {
-      document.querySelector("#leaderboard-title").textContent = "Competition results";
-      document.querySelector("#forecast-section").hidden = true;
-      outlet.innerHTML = winnerScreen(teams);
-      ended = true;
+    title.textContent = finished || preview ? "Competition results" : "Leaderboard";
+    forecastSection.hidden = finished || preview;
+
+    if (finished || preview) {
+      outlet.innerHTML = winnerScreen(teams, {preview});
+      if (preview) {
+        outlet.querySelector("#exit-winner-preview").onclick = () => {
+          sessionStorage.removeItem(WINNER_PREVIEW_KEY);
+          load();
+        };
+      }
+      ended = finished;
+      lastSnapshot = snapshot;
       return;
     }
 

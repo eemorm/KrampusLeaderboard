@@ -1,46 +1,61 @@
 .winner-screen {
-  display: grid;
+  display: flex;
   flex: 1;
-  align-content: center;
-  justify-items: center;
+  flex-direction: column;
   gap: 12px;
-  min-height: clamp(290px, 52vh, 540px);
-  padding: clamp(24px, 6vw, 80px);
-  border: 1px solid var(--gold);
-  border-radius: 7px;
-  background: radial-gradient(ellipse at top, var(--surface-raised), var(--surface) 70%);
-  text-align: center;
 }
 
-.winner-screen h2 {
-  margin: 0;
-  font-size: clamp(25px, 4vw, 40px);
+.winner-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--gold);
+  font-size: 13px;
+}
+
+.final-standings { border-color: var(--line); }
+
+.final-standing-winner {
+  min-height: clamp(100px, 14vh, 144px);
+  padding-block: 16px;
+  border-bottom: 0;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+
+.final-standings .leaderboard-row.final-standing-winner {
+  background: linear-gradient(105deg, #4b3d22, #2e3c2b 82%);
+}
+
+.final-standing-winner .team-name,
+.final-standing-winner .team-score {
+  color: var(--gold);
+  font-size: clamp(20px, 3.2vw, 42px);
+  font-weight: 750;
   letter-spacing: -.04em;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.final-standing-winner .rank-1 {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--paper);
 }
 
 .winner-label {
-  margin: 0;
-  color: var(--gold);
-  font-size: .75rem;
-  font-weight: 700;
+  display: block;
+  margin-bottom: 6px;
+  font-size: 10px;
   letter-spacing: .12em;
   text-transform: uppercase;
 }
 
-.winner-teams {
-  display: grid;
-  gap: 6px;
-  max-width: 100%;
-  margin: 8px 0 0;
-  padding: 0;
-  color: var(--gold);
-  font-size: clamp(30px, 7vw, 80px);
-  font-weight: 750;
-  letter-spacing: -.05em;
-  line-height: 1;
-  list-style: none;
-  overflow-wrap: anywhere;
+@media (max-width: 520px) {
+  .final-standing-winner .team-name { padding-right: 5px; }
 }
-
-.winner-score { margin: 0; font-size: clamp(20px, 3vw, 30px); font-variant-numeric: tabular-nums; }
-.winner-score span { color: var(--muted); font-size: .7em; }
