@@ -2,7 +2,7 @@ import {createPublicClient, isConfigured, configurationMessage} from "./supabase
 import {forecastTeams, formatWinChance} from "./forecast.js?v=3";
 import {formatScore, rankTeams} from "./scoring.js";
 import {loadTeamConfig, publicTeamName} from "./team-config.js";
-import {isWinnerPreview, winnerScreen, WINNER_PREVIEW_KEY} from "./winner.js?v=standings-2";
+import {isWinnerPreview, winnerScreen, WINNER_PREVIEW_KEY} from "./winner.js?v=standings-3";
 
 const outlet = document.querySelector("#leaderboard-content");
 const forecastOutlet = document.querySelector("#forecast-content");
@@ -75,7 +75,7 @@ async function load() {
       outlet.innerHTML = winnerScreen(teams, {preview});
       if (preview) {
         outlet.querySelector("#exit-winner-preview").onclick = () => {
-          sessionStorage.removeItem(WINNER_PREVIEW_KEY);
+          localStorage.removeItem(WINNER_PREVIEW_KEY);
           load();
         };
       }
@@ -110,4 +110,10 @@ load();
 setInterval(load, 30000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) load();
+});
+window.addEventListener("storage", event => {
+  if (event.storageArea === localStorage && (event.key === WINNER_PREVIEW_KEY || event.key === null)) load();
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) load();
 });

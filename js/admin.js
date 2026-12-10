@@ -3,7 +3,7 @@ import {formatScore, competitionPoints} from "./scoring.js?v=points-1";
 import {readToken, clearToken, escapeHTML} from "./authentication.js";
 import {loadTeamConfig, getTeamById, mapMembers} from "./team-config.js";
 import {loadEssayNames, essayName} from "./essay-config.js";
-import {WINNER_PREVIEW_KEY} from "./winner.js?v=standings-2";
+import {WINNER_PREVIEW_KEY} from "./winner.js?v=standings-3";
 
 const dashboard = document.querySelector("#admin-dashboard");
 const auth = readToken("admin");
@@ -117,7 +117,6 @@ function lockedActions(ended) {
       <div class="admin-locked-buttons">
         ${ended ? "" : '<button class="button button-primary button-small" type="button" data-operation="end">End competition</button><button class="button button-secondary button-small" type="button" data-operation="clear">Clear all scores</button>'}
         <button class="button button-secondary button-small" type="button" id="admin-test-winner">Test win screen</button>
-        <button class="button button-secondary button-small" type="button" id="admin-lock-actions">Re-lock actions</button>
       </div>
     </div>
   </details>`;
@@ -140,10 +139,6 @@ function bindLockedActions() {
     status.textContent = message;
   }
 
-  section.querySelector("#admin-lock-actions").onclick = () => {
-    lock();
-    form.elements.pin.focus();
-  };
   section.addEventListener("toggle", () => {
     if (!section.open) {
       form.reset();
@@ -175,7 +170,7 @@ function bindLockedActions() {
 
   section.querySelector("#admin-test-winner").onclick = () => {
     try {
-      sessionStorage.setItem(WINNER_PREVIEW_KEY, "1");
+      localStorage.setItem(WINNER_PREVIEW_KEY, "1");
     } catch {
       status.textContent = "Allow site storage in this browser to open the test winner screen.";
       return;

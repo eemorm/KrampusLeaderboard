@@ -5,7 +5,7 @@ export const WINNER_PREVIEW_KEY = "krampus-winner-preview";
 
 export function isWinnerPreview() {
   try {
-    return sessionStorage.getItem(WINNER_PREVIEW_KEY) === "1";
+    return localStorage.getItem(WINNER_PREVIEW_KEY) === "1";
   } catch {
     return false;
   }
