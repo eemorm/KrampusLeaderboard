@@ -91,6 +91,34 @@
 .empty-state { min-height: 280px; display: grid; place-items: center; padding: 36px 20px; text-align: center; }
 .empty-state strong { display: block; font-size: 21px; font-weight: 620; }
 
+.forecast-section { margin: clamp(30px, 5vh, 56px) 0 0; }
+.forecast-section h2 { margin: 0 0 14px; font-size: clamp(24px, 3vw, 34px); letter-spacing: -.035em; }
+.forecast-card {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.forecast-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.forecast-table th, .forecast-table td {
+  padding: 12px clamp(12px, 2vw, 26px);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.forecast-table thead { background: var(--surface-raised); font-size: 12px; }
+.forecast-table thead th:first-child { width: 50%; }
+.forecast-table th:first-child { text-align: left; }
+.forecast-table th:not(:first-child), .forecast-table td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.forecast-table tbody { font-size: 14px; }
+.forecast-table tbody th { font-weight: 600; }
+.forecast-table tbody tr:last-child > * { border-bottom: 0; }
+.forecast-table td:last-child { color: var(--gold); font-weight: 700; }
+.forecast-note { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+
 @media (max-width: 800px) {
   .home-layout { width: min(720px, calc(100% - 36px)); padding: 20px 0 32px; }
   .wreath-frame { padding: 20px; }
@@ -117,4 +145,5 @@
   .rank, .team-name, .team-score { font-size: 14px; }
   .score-unit { margin-left: 3px; font-size: 8px; }
   .empty-state { min-height: 210px; }
+  .forecast-table thead th:first-child { width: 42%; }
 }

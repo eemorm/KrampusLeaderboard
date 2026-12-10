@@ -120,17 +120,76 @@ where not exists(select 1 from public.essays e where e.member_id=m.id)
 on conflict(member_id,essay_number) do nothing;
 insert into public.team_extra_points(team_id) select id from public.teams on conflict(team_id) do nothing;
 
--- Exact public projection: private tables are not readable with the anon key.
+-- The public view exposes team totals and forecast inputs derived from team aggregates.
 create or replace view public.public_leaderboard as
+with essay_scores as (
+  select m.team_id, m.member_number, e.essay_number, e.is_locked, e.is_dropped, e.competition_points,
+    count(*) over essay as member_slots,
+    bool_or(e.is_dropped) over essay as has_exclusion,
+    avg(e.competition_points) filter (where e.is_locked) over (partition by m.id) as member_average
+  from public.members m join public.essays e on e.member_id=m.id
+  window essay as (partition by m.team_id,e.essay_number)
+), forecast_slots as (
+  select *,
+    case
+      when has_exclusion then not is_dropped
+      -- In the forecast, essays 1–5 exclude members 1–5, then repeat.
+      when member_slots=5 then member_number <> 1 + (essay_number - 1) % 5
+      else true
+    end as counts_in_forecast
+  from essay_scores
+), team_progress as (
+  select team_id,
+    count(*) filter (where is_locked) as locked_scores,
+    coalesce(sum(competition_points) filter (where is_locked and not is_dropped),0) as current_essay_points,
+    count(*) filter (where is_locked and counts_in_forecast) as scored_slots,
+    count(*) filter (where not is_locked and counts_in_forecast) as remaining_slots,
+    coalesce(sum(competition_points) filter (where is_locked and counts_in_forecast),0) as forecast_essay_points
+  from forecast_slots
+  group by team_id
+), competition_pace as (
+  select sum(forecast_essay_points) / nullif(sum(scored_slots),0) as points_per_score,
+    sum(scored_slots) as scored_slots,
+    54 as maximum_points_per_score
+  from team_progress
+), team_forecast as (
+  select s.team_id,
+    sum(least(pace.maximum_points_per_score,coalesce(
+      case when s.member_slots=5 then s.member_average end,
+      p.forecast_essay_points / nullif(p.scored_slots,0),
+      pace.points_per_score
+    ))) as future_essay_points
+  from forecast_slots s
+  join team_progress p on p.team_id=s.team_id
+  cross join competition_pace pace
+  where s.counts_in_forecast and not s.is_locked and pace.points_per_score is not null
+  group by s.team_id
+)
 select t.team_name,
-  case when count(e.id) filter (where e.is_locked)>0 or x.is_locked
-    then coalesce(sum(e.competition_points) filter (where not e.is_dropped),0)::bigint + case when x.is_locked then coalesce(x.points,0)::bigint else 0 end
-    else null end as overall_score
+  case when p.locked_scores>0 or x.is_locked
+    then coalesce(p.current_essay_points,0)::bigint + extra.points
+  end as overall_score,
+  case when pace.points_per_score is not null then
+    coalesce(p.forecast_essay_points,0) + extra.points
+    + coalesce(forecast.future_essay_points,0)
+  end as projected_score,
+  -- Allow for variation in each remaining score and in the pace estimated from
+  -- the available scores, assuming the forecast's exclusions.
+  case when pace.points_per_score is not null then
+    greatest(1, pace.points_per_score / 4) * sqrt(
+      coalesce(p.remaining_slots,0)
+      + coalesce(p.remaining_slots,0)^2 / coalesce(nullif(p.scored_slots,0),pace.scored_slots)
+    )
+  end as score_uncertainty,
+  case when pace.points_per_score is not null then
+    coalesce(p.forecast_essay_points,0) + extra.points + pace.maximum_points_per_score * coalesce(p.remaining_slots,0)
+  end as maximum_final_score
 from public.teams t
-left join public.members m on m.team_id=t.id
-left join public.essays e on e.member_id=m.id and e.is_locked
+left join team_progress p on p.team_id=t.id
+left join team_forecast forecast on forecast.team_id=t.id
 left join public.team_extra_points x on x.team_id=t.id
-group by t.id,t.team_name,x.points,x.is_locked;
+cross join competition_pace pace
+cross join lateral (select case when x.is_locked then coalesce(x.points,0)::bigint else 0 end as points) extra;
 
 create or replace function public.current_team_id() returns uuid language sql stable as $$
   select nullif(auth.jwt()->'app_metadata'->>'team_id','')::uuid
