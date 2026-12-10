@@ -91,7 +91,7 @@ The one-time bootstrap script maps PINs by the current database team names. If y
 
 1. Push this project to a GitHub repository and make sure `main` is the deployment branch (or adjust `.github/workflows/deploy.yml`).
 2. In **Settings → Pages**, select **GitHub Actions** as the build and deployment source.
-3. Push to `main`. The workflow runs `npm test` and JavaScript syntax checks, packages the three HTML pages plus `css/`, `js/`, and the two public JSON files, then deploys that artifact. Relative links and module paths work for a project subpath. Pull requests to `main` run the checks without deploying.
+3. Push to `main`. The workflow runs `npm test` and JavaScript syntax checks, packages the four HTML pages plus `css/`, `js/`, and the two public JSON files, then deploys that artifact. Relative links and module paths work for a project subpath. Pull requests to `main` run the checks without deploying.
 4. In the repository’s **Actions** tab, open **Build and deploy to GitHub Pages** to see the exact failed step if a run is red. Confirm the workflow file exists on `main`, the repository’s default branch is `main`, and **Settings → Pages → Build and deployment → Source** is set to **GitHub Actions**. The first deployment may need that Pages source setting before the workflow can publish.
 5. Add the published site origin to Supabase **Authentication → URL Configuration → Site URL / Redirect URLs** if required by your project settings. The app does not use Supabase’s hosted sign-in redirect flow, but the site origin should still be registered for project consistency.
 
@@ -125,3 +125,19 @@ Before and during the competition, create a Supabase database backup from the pr
 - Team and administrator credentials are initialized once by the Edge Function. Resetting credentials is intentionally an operator-only maintenance action.
 - The app uses standard English number formatting and whole-number extra points.
 - This repository cannot create your Supabase project, enter real PINs, or publish to GitHub on your behalf; those account-specific setup steps are yours to perform.
+
+
+## Developer analytics
+
+Enter the developer password in the PIN field on the shared login screen. The developer session can read score analytics. Score edits and audit history require an administrator session.
+
+The developer dashboard uses the existing database schema. The Edge Function checks `COMPETITION_DEV_PASSWORD` before querying team or administrator credentials. The Git-ignored `supabase/functions/.env.dev` file provides the secret at deployment time. A static localhost server still calls the hosted function configured in `js/config.js`.
+
+From the project directory, use an authenticated Supabase CLI to upload the secret and deploy the function:
+
+```bash
+supabase secrets set --env-file supabase/functions/.env.dev
+supabase functions deploy competition-api
+```
+
+Analytics use each locked member essay's stored total on the 54-point scale. The 18-point equivalent is the average total divided by three. The database stores a single total per member essay. Submitted averages include excluded scores, and counted averages omit them. Both use individual locked score entries as the denominator and omit team extra points.

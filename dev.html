@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10251c">
+  <title>Developer analytics | 12 Days of Krampus</title>
+  <link rel="stylesheet" href="css/styles.css?v=christmas-7">
+  <link rel="stylesheet" href="css/admin.css?v=points-1">
+  <link rel="stylesheet" href="css/dev.css">
+</head>
+<body>
+  <header class="site-header"><a class="brand" href="./">12 Days of Krampus</a><nav><a class="nav-link" href="./">Leaderboard</a><a class="nav-link subtle-link" href="submit.html">Log in</a></nav></header>
+  <main id="dev-page" class="page-shell admin-shell">
+    <section id="dev-dashboard" class="hidden">
+      <header class="admin-heading">
+        <h1 class="admin-title">Score analytics</h1>
+        <div class="admin-heading-actions">
+          <button id="dev-refresh" class="button button-secondary button-small" type="button">Refresh</button>
+          <button id="dev-sign-out" class="button button-secondary button-small" type="button">Sign out</button>
+        </div>
+      </header>
+      <p id="dev-status" role="status"></p>
+      <div id="dev-results"></div>
+    </section>
+  </main>
+  <script type="module" src="js/dev.js"></script>
+</body>
+</html>

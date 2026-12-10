@@ -18,14 +18,17 @@ function encodeBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replaceAll("+","-").replaceAll("/","_").replace(/=+$/g,"");
 }
 function textBase64Url(value: string): string { return encodeBase64Url(new TextEncoder().encode(value)); }
-async function hmacJwt(claims: Record<string,unknown>): Promise<string> {
+async function signJwtMessage(message: string): Promise<string> {
   if (!jwtSecret) throw new Error("JWT signing secret is not configured");
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(jwtSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(message)));
+  return encodeBase64Url(signature);
+}
+async function hmacJwt(claims: Record<string,unknown>): Promise<string> {
   const header=textBase64Url(JSON.stringify({alg:"HS256",typ:"JWT"}));
   const payload=textBase64Url(JSON.stringify(claims));
   const message=`${header}.${payload}`;
-  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(jwtSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-  const signature=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(message)));
-  return `${message}.${encodeBase64Url(signature)}`;
+  return `${message}.${await signJwtMessage(message)}`;
 }
 function randomSalt(): Uint8Array { return crypto.getRandomValues(new Uint8Array(16)); }
 async function pinHash(pin: string, salt: Uint8Array): Promise<string> {
@@ -49,41 +52,95 @@ async function attemptKey(request:Request,role:string):Promise<string>{
   return encodeBase64Url(new Uint8Array(bytes));
 }
 
+function matchesSecret(value: string, secret: string): boolean {
+  if (!secret || value.length !== secret.length) return false;
+  let difference = 0;
+  for (let index = 0; index < secret.length; index++) difference |= value.charCodeAt(index) ^ secret.charCodeAt(index);
+  return difference === 0;
+}
+
+async function devOverview(request: Request): Promise<Response> {
+  const token = request.headers.get("authorization")?.match(/^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i)?.[1];
+  if (!token || token.length > 4096) return json({error: "Developer session required."}, 401);
+
+  const [header, payload, signature] = token.split(".");
+  if (!matchesSecret(signature, await signJwtMessage(`${header}.${payload}`))) {
+    return json({error: "Developer session required."}, 401);
+  }
+  const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload)));
+  if (claims.iss !== `${supabaseUrl}/auth/v1` || claims.aud !== "competition-dev" ||
+      claims.app_metadata?.competition_role !== "dev" || !Number.isSafeInteger(claims.exp) ||
+      claims.exp <= Math.floor(Date.now() / 1000)) {
+    return json({error: "Developer session required."}, 401);
+  }
+
+  const {data: teams, error: teamError} = await service.from("teams")
+    .select("id,team_name,members(id,member_number)").order("team_name");
+  if (teamError) throw teamError;
+
+  const essaysByMember = new Map<string, Array<Record<string, unknown>>>();
+  let cursor: string | undefined;
+  while (true) {
+    const query = service.from("essays")
+      .select("id,member_id,essay_number,raw_score,is_locked,is_dropped").order("id").limit(1000);
+    const {data: essays, error} = await (cursor ? query.gt("id", cursor) : query);
+    if (error) throw error;
+    if (!essays.length) break;
+    for (const {id, member_id, ...essay} of essays) {
+      if (!essaysByMember.has(member_id)) essaysByMember.set(member_id, []);
+      essaysByMember.get(member_id)!.push(essay);
+      cursor = id;
+    }
+  }
+
+  return json(teams.map(team => ({
+    ...team,
+    members: team.members.map(member => ({...member, essays: essaysByMember.get(member.id) ?? []})),
+  })));
+}
+
 Deno.serve(async request=>{
   if(request.method==="OPTIONS")return new Response("ok",{headers:cors});
   if(request.method!=="POST")return json({error:"Method not allowed"},405);
   try{
     const body=await request.json();
     if(body.action==="setup")return await configureCredentials(request,body);
+    if(body.action==="dev_overview")return await devOverview(request);
     if(body.action!=="login")return json({error:"Unknown action"},400);
     const role=body.role;
     if(role!=="team"&&role!=="admin")return json({error:"Invalid sign-in request"},400);
     const pin=typeof body.pin==="string"?body.pin.trim():"";
     if(pin.length<4||pin.length>64)return json({error:"Enter a valid PIN."},400);
+    const isDeveloper = role === "team" && matchesSecret(pin, env("COMPETITION_DEV_PASSWORD"));
     const key=await attemptKey(request,role);
     const {data:allowed,error:rateError}=await service.rpc("auth_attempt_allowed",{p_key:key});
     if(rateError)throw rateError;
     if(!allowed)return json({error:"Too many attempts. Please wait 15 minutes before trying again."},429);
-    let identity:{id:string;salt:string;hash:string;teamName?:string}|null=null;
+    const now=Math.floor(Date.now()/1000),expiresAt=now+1800;
+    if(isDeveloper){
+      await service.rpc("auth_clear_attempt",{p_key:key});
+      const token=await hmacJwt({iss:`${supabaseUrl}/auth/v1`,aud:"competition-dev",iat:now,exp:expiresAt,sub:crypto.randomUUID(),app_metadata:{competition_role:"dev"}});
+      return json({token,expires_at:expiresAt,role:"dev"});
+    }
+    let identity:{id:string;teamName?:string}|null=null;
     if(role==="team"){
       const {data:credentials,error}=await service.from("team_credentials").select("team_id,pin_salt,pin_hash,teams(team_name)");
       if(error)throw error;
       if(!credentials?.length)return json({error:"Team PINs have not been initialized. Ask the competition administrator to complete setup."},503);
       for(const item of credentials??[]){
         if(await verifyPin(pin,item.pin_salt,item.pin_hash)){
-          identity={id:item.team_id,salt:item.pin_salt,hash:item.pin_hash,teamName:(item.teams as {team_name:string}|null)?.team_name};break;
+          identity={id:item.team_id,teamName:(item.teams as {team_name:string}|null)?.team_name};break;
         }
       }
     }else{
       const {data:item,error}=await service.from("admin_credentials").select("admin_id,pin_salt,pin_hash").eq("singleton",true).maybeSingle();
       if(error)throw error;
       if(!item)return json({error:"The administrator PIN has not been initialized. Complete the one-time credential setup first."},503);
-      if(item&&await verifyPin(pin,item.pin_salt,item.pin_hash))identity={id:item.admin_id,salt:item.pin_salt,hash:item.pin_hash};
+      if(item&&await verifyPin(pin,item.pin_salt,item.pin_hash))identity={id:item.admin_id};
     }
     if(!identity)return json({error:"That PIN could not be verified."},401);
     await service.rpc("auth_clear_attempt",{p_key:key});
-    const now=Math.floor(Date.now()/1000),expiresAt=now+1800;
-    const token=await hmacJwt({iss:`${supabaseUrl}/auth/v1`,aud:"authenticated",iat:now,exp:expiresAt,sub:identity.id,role:"authenticated",app_metadata:role==="team"?{competition_role:"team",team_id:identity.id}:{competition_role:"admin"}});
+    const token=await hmacJwt({iss:`${supabaseUrl}/auth/v1`,aud:"authenticated",iat:now,exp:expiresAt,sub:identity.id,role:"authenticated",app_metadata:role==="team"?{competition_role:"team",team_id:identity.id}:{competition_role:role}});
     return json({token,expires_at:expiresAt,team_name:identity.teamName??null});
   }catch(error){
     console.error("competition-api failure",error);
@@ -94,9 +151,7 @@ Deno.serve(async request=>{
 async function configureCredentials(request:Request,body:Record<string,unknown>):Promise<Response>{
   const bootstrap=env("COMPETITION_BOOTSTRAP_SECRET");
   const supplied=request.headers.get("x-bootstrap-secret")??"";
-  if(!bootstrap||supplied.length!==bootstrap.length)return json({error:"Setup authorization failed."},403);
-  let matched=0;for(let index=0;index<bootstrap.length;index++)matched|=bootstrap.charCodeAt(index)^supplied.charCodeAt(index);
-  if(matched!==0)return json({error:"Setup authorization failed."},403);
+  if(!matchesSecret(supplied,bootstrap))return json({error:"Setup authorization failed."},403);
   const adminPin=typeof body.adminPin==="string"?body.adminPin.trim():"";
   const pinMap=body.teamPins;
   if(adminPin.length<8||!pinMap||typeof pinMap!=="object")return json({error:"Provide an administrator PIN of at least 8 characters and all seven team PINs."},400);

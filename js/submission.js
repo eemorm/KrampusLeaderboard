@@ -40,6 +40,12 @@ form.addEventListener("submit", async event => {
     try {
       auth = await login(pin, "team");
       clearToken("admin");
+      if (auth.role === "dev") {
+        clearToken("team");
+        storeToken("dev", auth);
+        window.location.replace("dev.html");
+        return;
+      }
       storeToken("team", auth);
       await start();
     } catch (teamError) {

@@ -3,6 +3,18 @@ import {SUPABASE_URL, SUPABASE_ANON_KEY, API_FUNCTION_URL} from "./config.js";
 export function isConfigured() { return !SUPABASE_URL.includes("YOUR_PROJECT") && !SUPABASE_ANON_KEY.includes("YOUR_"); }
 export function createPublicClient() { return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}); }
 export function createPrivateClient(token) { return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{headers:{Authorization:`Bearer ${token}`}}}); }
+export async function loadDevOverview(token) {
+  const response = await fetch(API_FUNCTION_URL, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`},
+    body: JSON.stringify({action: "dev_overview"}),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !Array.isArray(data)) {
+    throw Object.assign(new Error(data?.error || "Developer scores are unavailable."), {status: response.status});
+  }
+  return data;
+}
 export async function login(pin, role) {
   const response = await fetch(API_FUNCTION_URL, {method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_ANON_KEY},body:JSON.stringify({action:"login",pin,role})});
   const data = await response.json().catch(() => ({}));
